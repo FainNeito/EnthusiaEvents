@@ -65,8 +65,8 @@ This follow-up changes documentation and command help only. Spec/source inspecti
 
 Local testing hold lifted by renewed request; no production action authorized.
 
-# Tasks
+## TASK-SOUND-001 — Exact custom event support
 
-### TASK-SOUND-001 — Exact custom event support
 **References:** REQ-SOUND-001
-**Evidence:** Existing enum-only paths reject reviewed enthusia_theme events. Behavioral routing test added; red/green results pending. Preserve installed TEST feature commits in a separate combined TEST branch; source PR remains focused.
+
+**Evidence:** The original enum-only resolver rejected the reviewed `enthusia_theme` events. See [sound verification](evidence/exact-reviewed-sounds.md) for the regression and initial build evidence. The [combined upstream draft](https://github.com/wsg138/EnthusiaEvents/pull/19) includes the sound changes alongside the playtest and roadmap implementation.

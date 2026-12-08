@@ -7,7 +7,8 @@ import static org.junit.jupiter.api.Assertions.*;
 class CustomSoundTest {
  @Test void sendsExactCustomKeyWithOriginalGainAndPitchOnce() {
   var calls = new ArrayList<Object[]>();
-  Player player = (Player) Proxy.newProxyInstance(Player.class.getClassLoader(), new Class<?>[]{Player.class}, (p,m,a) -> {
+  ClassLoader classLoader = Thread.currentThread().getContextClassLoader();
+  Player player = (Player) Proxy.newProxyInstance(classLoader, new Class<?>[]{Player.class}, (p,m,a) -> {
    if (m.getName().equals("playSound")) { calls.add(a); return null; }
    if (m.getName().equals("getLocation")) return null;
    throw new UnsupportedOperationException(m.getName());
