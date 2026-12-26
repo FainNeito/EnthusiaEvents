@@ -31,6 +31,22 @@ public record CuboidRegion(
         );
     }
 
+    /** A cube reaching {@code radius} blocks from the location each way, or null without a loaded location. */
+    public static CuboidRegion around(Location center, int radius) {
+        if (center == null || center.getWorld() == null) {
+            return null;
+        }
+        return new CuboidRegion(
+                center.getWorld().getName(),
+                center.getBlockX() - radius,
+                center.getBlockY() - radius,
+                center.getBlockZ() - radius,
+                center.getBlockX() + radius,
+                center.getBlockY() + radius,
+                center.getBlockZ() + radius
+        );
+    }
+
     public boolean contains(Location location) {
         if (location == null) {
             return false;

@@ -64,7 +64,9 @@ public final class EventRestrictionsListener implements Listener {
         if (message.isBlank()) {
             return;
         }
-        String command = message.substring(1).split(" ")[0].toLowerCase(Locale.ROOT);
+        String label = message.substring(1).split(" ")[0].toLowerCase(Locale.ROOT);
+        // "/plugin:home" runs the same command as "/home".
+        String command = label.substring(label.indexOf(':') + 1);
         List<String> blocked = plugin.getConfig().getStringList("restrictions.blocked-commands");
         if (blocked.stream().map(value -> value.toLowerCase(Locale.ROOT)).anyMatch(command::equals)) {
             event.setCancelled(true);
@@ -97,12 +99,12 @@ public final class EventRestrictionsListener implements Listener {
                 sendBlockedWarning(player, "blocked-teleport");
                 return;
             }
-            if (eventManager.canExitByTeleport(player.getUniqueId())) {
+            if (eventManager.canExitByTeleport(player.getUniqueId(), to)) {
                 event.setCancelled(false);
                 return;
             }
             if (session != null && (session.phase() == EventPhase.JOIN || session.phase() == EventPhase.COUNTDOWN)) {
-                CuboidRegion region = eventManager.waitingHubRegion();
+                CuboidRegion region = eventManager.waitingHubArea();
                 if (region != null && (to == null || !region.contains(to))) {
                     event.setCancelled(true);
                     sendBlockedWarning(player, "blocked-teleport");
@@ -110,7 +112,7 @@ public final class EventRestrictionsListener implements Listener {
                 return;
             }
             if (session != null && session.phase() == EventPhase.TROPHY) {
-                CuboidRegion region = eventManager.trophyRoomRegion();
+                CuboidRegion region = eventManager.trophyRoomArea();
                 if (region != null && (to == null || !region.contains(to))) {
                     event.setCancelled(true);
                     sendBlockedWarning(player, "blocked-teleport");

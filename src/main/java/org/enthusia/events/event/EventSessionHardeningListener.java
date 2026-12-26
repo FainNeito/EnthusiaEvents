@@ -379,10 +379,11 @@ public final class EventSessionHardeningListener implements Listener {
             return true;
         }
 
-        Location hubLocation = eventManager.waitingHubLocation();
-        Location trophyLocation = eventManager.trophyRoomLocation();
-        boolean dedicatedProtectedWorld = sameWorld(hubLocation, location) || sameWorld(trophyLocation, location);
-        if (!dedicatedProtectedWorld) {
+        // Without a region only the surroundings of the location are covered,
+        // never the whole world: the hub may stand in the main survival world.
+        CuboidRegion hubArea = eventManager.waitingHubArea();
+        CuboidRegion trophyArea = eventManager.trophyRoomArea();
+        if ((hubArea == null || !hubArea.contains(location)) && (trophyArea == null || !trophyArea.contains(location))) {
             return false;
         }
 
