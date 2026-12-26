@@ -322,6 +322,12 @@ public final class PlayerSnapshotService {
         return snapshots.containsKey(uuid);
     }
 
+    /** Where a restore will send this player, or null when nothing is saved for them. */
+    public Location snapshotLocation(UUID uuid) {
+        PlayerSnapshot snapshot = snapshots.get(uuid);
+        return snapshot == null ? null : snapshot.location();
+    }
+
     public boolean hasUnrestoredSnapshot(UUID uuid) {
         purgeExpiredRestored();
         return recoveryBlocked(uuid) || snapshots.containsKey(uuid) && !restored.getOrDefault(uuid, false);

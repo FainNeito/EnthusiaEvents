@@ -117,7 +117,7 @@ public final class EnthusiaEventsPlugin extends JavaPlugin {
             saveConfig();
         }
         java.util.List<String> blockedCommands = new java.util.ArrayList<>(getConfig().getStringList("restrictions.blocked-commands"));
-        for (String command : java.util.List.of("accept", "tpaccept", "tpa", "tpahere", "tpask", "withdraw", "deposit")) {
+        for (String command : java.util.List.of("accept", "tpaccept", "tpa", "tpahere", "tpask", "tpyes", "bed", "anchor", "top", "withdraw", "deposit")) {
             if (blockedCommands.stream().noneMatch(existing -> existing.equalsIgnoreCase(command))) {
                 blockedCommands.add(command);
             }

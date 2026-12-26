@@ -109,10 +109,16 @@ restrictions:
     - warp
     - rtp
     - back
+    - tpyes
+    - bed
+    - anchor
+    - top
   # Keep participants inside the event: no teleports out, no portals.
   block-teleports: true
   block-portals: true
   # Confine players to the waiting hub / trophy room during those phases.
+  # Set a region for both: without one, hub and trophy protection covers the
+  # 48 blocks around the location.
   lock-waiting-hub: true
   lock-trophy-room: true
   # Players with the admin permission may bypass the restrictions above.

@@ -1342,6 +1342,10 @@ public final class EventGameplayListener implements Listener {
 
     public void handleCapturePlayerDeparture(Player player) {
         EventSession session = eventManager.session();
+        if (session != null && session.definition().type() == EventType.CAPTURE_THE_FLAG) {
+            releaseDepartingCarrierFlag(session, player);
+            return;
+        }
         if (session == null || session.definition().type() != EventType.CAPTURE_PLAYERS) return;
         UUID id = player.getUniqueId();
         clearCapturePlayersProgress(id);
@@ -1689,6 +1693,26 @@ public final class EventGameplayListener implements Listener {
         player.removePotionEffect(PotionEffectType.SLOWNESS);
         restoreCaptureTheFlagArmor(player);
         player.sendMessage(plugin.messages().prefix() + ChatColor.RED + "You dropped the flag.");
+    }
+
+    /**
+     * A carrier who leaves drops the flag where they stood, or sends it home
+     * when that spot is outside the arena and nobody could reach it. Their
+     * armor is left alone: the event is about to restore their own inventory.
+     */
+    private void releaseDepartingCarrierFlag(EventSession session, Player player) {
+        ctfCaptureProgress.keySet().removeIf(key -> key.startsWith(player.getUniqueId() + ":"));
+        String carriedTeam = ctfCarriers.remove(player.getUniqueId());
+        if (carriedTeam == null) {
+            return;
+        }
+        EventMap map = session.selectedMap();
+        Location dropped = groundFlagLocation(player.getLocation());
+        if (map != null && map.region() != null && map.region().contains(dropped)) {
+            ctfDroppedFlags.put(carriedTeam, dropped);
+        }
+        player.setGlowing(false);
+        player.removePotionEffect(PotionEffectType.SLOWNESS);
     }
 
     private void rewardCaptureTheFlagKill(Player player) {
