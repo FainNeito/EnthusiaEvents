@@ -26,8 +26,6 @@ import org.enthusia.events.util.MoneyFormat;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 
 @SuppressWarnings("PMD.NPathComplexity")
 public final class EventVoteGui {
@@ -41,9 +39,6 @@ public final class EventVoteGui {
     /** Paid starts from the GUI need the same informed confirm as /event start (FIX-1). */
     private final PendingStartConfirmations startConfirmations =
             new PendingStartConfirmations(START_CONFIRM_WINDOW_MILLIS);
-    /** Last vote this GUI recorded per player; EventManager keeps the real tally private. */
-    private final Map<UUID, EventType> lastVotes = new ConcurrentHashMap<>();
-    private UUID lastVoteSessionId;
 
     public EventVoteGui(EnthusiaEventsPlugin plugin, EventManager eventManager) {
         this.plugin = plugin;
@@ -117,20 +112,9 @@ public final class EventVoteGui {
     /** (Re)build the vote items inside an existing inventory so clicks refresh in place (E2). */
     private void populateVote(Inventory inventory, Player player, EventSession session) {
         GuiStyle.fill(inventory);
-        // The lastVotes mirror is only valid inside the session it was cast
-        // in: EventManager clears playerVotes at session end, so without
-        // this reset a previous session's pick would glow as "your vote"
-        // in the next vote (second-check defect).
-        if (!session.id().equals(lastVoteSessionId)) {
-            lastVotes.clear();
-            lastVoteSessionId = session.id();
-        }
         List<Map.Entry<EventType, Integer>> entries = new ArrayList<>(session.votes().entrySet());
         int slot = GuiStyle.centeredStart(9, entries.size());
         EventType mine = eventManager.playerVote(player.getUniqueId());
-        if (mine == null) {
-            mine = lastVotes.get(player.getUniqueId());
-        }
         for (Map.Entry<EventType, Integer> entry : entries) {
             if (slot >= 18) {
                 break;
@@ -200,7 +184,6 @@ public final class EventVoteGui {
             return;
         }
         eventManager.castVote(player, eventType);
-        lastVotes.put(player.getUniqueId(), eventType);
         EventSession session = eventManager.session();
         if (session != null && session.phase() == EventPhase.VOTE) {
             populateVote(event.getInventory(), player, session);
@@ -208,8 +191,6 @@ public final class EventVoteGui {
     }
 
     public void closeVoteViews() {
-        lastVotes.clear();
-        lastVoteSessionId = null;
         for (Player player : Bukkit.getOnlinePlayers()) {
             if (player.getOpenInventory().getTopInventory().getHolder() instanceof VoteHolder) {
                 player.closeInventory();

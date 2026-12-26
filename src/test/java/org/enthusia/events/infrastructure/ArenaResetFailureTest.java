@@ -50,4 +50,20 @@ class ArenaResetFailureTest {
         reset.reset(); assertEquals(1, reset.pendingBlocks()); assertNotNull(reset.failure());
         reset.finishPendingSynchronously(); assertEquals(0, reset.pendingBlocks()); assertFalse(reset.isResetting());
     }
+    @Test void largeResetIsSpreadAcrossTicksInsteadOfFreezingOne() throws Exception {
+        var plugin = mock(EnthusiaEventsPlugin.class);
+        var states = new BlockState[250];
+        for (int i=0;i<states.length;i++) { states[i] = mock(BlockState.class); when(states[i].update(true, false)).thenReturn(true); }
+        var reset = tracked(plugin, mock(EventManager.class), states);
+        plugin.getConfig().set("reset.max-blocks-per-tick", 100);
+        var server = mock(org.bukkit.Server.class); var scheduler = mock(org.bukkit.scheduler.BukkitScheduler.class);
+        when(plugin.getServer()).thenReturn(server); when(server.getScheduler()).thenReturn(scheduler);
+        var tick = org.mockito.ArgumentCaptor.forClass(Runnable.class);
+        when(scheduler.runTaskTimer(any(), tick.capture(), anyLong(), anyLong())).thenReturn(mock(org.bukkit.scheduler.BukkitTask.class));
+        reset.reset();
+        assertEquals(250, reset.pendingBlocks()); assertTrue(reset.isResetting());
+        tick.getValue().run(); assertEquals(150, reset.pendingBlocks());
+        tick.getValue().run(); tick.getValue().run();
+        assertEquals(0, reset.pendingBlocks()); assertFalse(reset.isResetting());
+    }
 }

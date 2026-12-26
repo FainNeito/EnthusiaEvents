@@ -16,6 +16,7 @@ import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
 import org.bukkit.block.BlockState;
 import org.bukkit.block.data.BlockData;
+import org.bukkit.block.data.Directional;
 import org.bukkit.block.data.Rotatable;
 import org.bukkit.block.data.type.Bed;
 import org.bukkit.enchantments.Enchantment;
@@ -58,6 +59,7 @@ import org.bukkit.event.entity.PlayerDeathEvent;
 import org.bukkit.event.entity.ProjectileHitEvent;
 import org.bukkit.event.player.PlayerInteractEntityEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
+import org.bukkit.event.player.PlayerItemConsumeEvent;
 import org.bukkit.event.player.PlayerMoveEvent;
 import org.bukkit.event.player.PlayerRespawnEvent;
 import org.bukkit.event.player.PlayerSwapHandItemsEvent;
@@ -122,6 +124,9 @@ public final class EventGameplayListener implements Listener {
 
     private final EnthusiaEventsPlugin plugin;
     private final EventManager eventManager;
+    private static final String BEDWARS_EXPLOSIVE_TAG = "enthusia_bedwars_explosive";
+    private static final long MAGIC_MILK_MILLIS = 30_000L;
+
     private final NamespacedKey shopRewardKey;
     private final NamespacedKey shopCostKey;
     private final NamespacedKey shopCurrencyKey;
@@ -170,6 +175,7 @@ public final class EventGameplayListener implements Listener {
     private final Map<String, List<String>> bedWarsTraps = new HashMap<>();
     private final Set<String> bedWarsHealPoolTeams = new HashSet<>();
     private final Set<String> bedWarsTriggeredTraps = new HashSet<>();
+    private final Set<UUID> bedWarsExplosives = new HashSet<>();
     private final Map<String, Integer> bedWarsFeatherFallingLevels = new HashMap<>();
     private final List<UUID> finishOrder = new ArrayList<>();
     private final Map<UUID, Location> redLightLastSafeLocation = new HashMap<>();
@@ -199,6 +205,7 @@ public final class EventGameplayListener implements Listener {
     private final Map<UUID, UUID> bedWarsProjectiles = new HashMap<>(); // projectile UUID → owner UUID
     private final Map<UUID, String> bedWarsProjectileType = new HashMap<>(); // projectile UUID → "BED_BUG"|"BRIDGE_EGG"
     private final Map<UUID, BukkitTask> bridgeEggTasks = new HashMap<>();
+    private final Map<UUID, Long> bedWarsTrapImmuneUntil = new HashMap<>();
     private final Map<UUID, Long> quakeShotCooldowns = new HashMap<>();
     private final Map<UUID, Long> quakeLaunchCooldowns = new HashMap<>();
 
@@ -439,9 +446,20 @@ public final class EventGameplayListener implements Listener {
                     Location location = event.getBlockPlaced().getLocation().add(0.5D, 0.0D, 0.5D);
                     event.getBlockPlaced().setType(Material.AIR, false);
                     TNTPrimed primed = location.getWorld().spawn(location, TNTPrimed.class);
+                    primed.addScoreboardTag(BEDWARS_EXPLOSIVE_TAG);
+                    bedWarsExplosives.add(primed.getUniqueId());
                     primed.setSource(event.getPlayer());
                     primed.setFuseTicks(80);
                     event.getPlayer().playSound(location, Sound.ENTITY_TNT_PRIMED, 1.0F, 1.0F);
+                    return;
+                }
+                if (event.getBlockPlaced().getType() == Material.CHEST) {
+                    // Only the shop's pop-up tower gives players a chest.
+                    event.getBlockPlaced().setType(Material.AIR, false);
+                    Location base = event.getBlockPlaced().getLocation();
+                    BlockFace back = event.getPlayer().getFacing();
+                    String team = session.teams().get(event.getPlayer().getUniqueId());
+                    Bukkit.getScheduler().runTask(plugin, () -> buildPopupTower(session, base, back, team));
                     return;
                 }
                 bedWarsPlacedBlocks.add(locationKey(event.getBlockPlaced().getLocation()));
@@ -454,11 +472,69 @@ public final class EventGameplayListener implements Listener {
         event.setCancelled(true);
     }
 
+    private void buildPopupTower(EventSession session, Location base, BlockFace back, String team) {
+        if (eventManager.session() != session || session.phase() != EventPhase.ACTIVE || base.getWorld() == null) {
+            return;
+        }
+        BlockData wool = teamWool(team).createBlockData();
+        Directional ladder = (Directional) Material.LADDER.createBlockData();
+        ladder.setFacing(back.getOppositeFace());
+        List<BoundingBox> players = base.getWorld().getNearbyEntities(base, 8.0D, 10.0D, 8.0D, Player.class::isInstance)
+                .stream().map(Entity::getBoundingBox).toList();
+        for (PopupTower.Cell cell : PopupTower.cells()) {
+            // Facing (x, z), the right-hand side is (-z, x).
+            Block block = base.clone().add(
+                    cell.back() * back.getModX() - cell.right() * back.getModZ(),
+                    cell.up(),
+                    cell.back() * back.getModZ() + cell.right() * back.getModX()).getBlock();
+            if (players.stream().noneMatch(BoundingBox.of(block)::overlaps)) {
+                placeBedWarsUtilityBlock(block, cell.part() == PopupTower.Part.LADDER ? ladder : wool);
+            }
+        }
+        base.getWorld().playSound(base, Sound.BLOCK_WOOL_PLACE, 1.0F, 1.0F);
+    }
+
+    /** Places a shop item's block where a player could have built, and records it for the arena reset. */
+    private void placeBedWarsUtilityBlock(Block block, BlockData data) {
+        EventMap map = eventManager.activeMap();
+        boolean free = block.getType().isAir() || block.getType() == Material.WATER || block.getType() == Material.LAVA;
+        if (!free || map == null || map.region() == null || !map.region().contains(block.getLocation())
+                || EventSessionHardeningListener.isBedWarsSpawnProtected(plugin, map, block.getLocation())) {
+            return;
+        }
+        eventManager.recordArenaResetBlock(block);
+        block.setBlockData(data, false);
+        bedWarsPlacedBlocks.add(locationKey(block.getLocation()));
+    }
+
+    /** Magic Milk: enemy traps ignore the drinker for a while. */
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onDrinkMagicMilk(PlayerItemConsumeEvent event) {
+        EventSession session = eventManager.session();
+        ensureSession(session);
+        if (session == null || session.phase() != EventPhase.ACTIVE || session.definition().type() != EventType.BEDWARS
+                || event.getItem().getType() != Material.MILK_BUCKET
+                || !session.participants().contains(event.getPlayer().getUniqueId())) {
+            return;
+        }
+        bedWarsTrapImmuneUntil.put(event.getPlayer().getUniqueId(), System.currentTimeMillis() + MAGIC_MILK_MILLIS);
+        event.getPlayer().sendMessage(plugin.messages().prefix() + ChatColor.GREEN
+                + "Magic Milk active: enemy traps ignore you for 30 seconds.");
+    }
+
+    private boolean isTrapImmune(UUID uuid) {
+        return bedWarsTrapImmuneUntil.getOrDefault(uuid, 0L) > System.currentTimeMillis();
+    }
+
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onExplode(EntityExplodeEvent event) {
         EventSession session = eventManager.session();
         ensureSession(session);
         if (session == null || session.phase() != EventPhase.ACTIVE || session.definition().type() != EventType.BEDWARS) {
+            // Still in flight when the match ended: the arena is already being reset.
+            if (event.getEntity().getScoreboardTags().contains(BEDWARS_EXPLOSIVE_TAG)) {
+                event.setCancelled(true);
+            }
             return;
         }
         if (!(event.getEntity() instanceof TNTPrimed) && !(event.getEntity() instanceof Fireball)) {
@@ -1288,6 +1364,11 @@ public final class EventGameplayListener implements Listener {
         bedWarsRespawns.clear();
         removeBedWarsShops();
         clearBedWarsEntities();
+        bridgeEggTasks.values().forEach(BukkitTask::cancel);
+        bridgeEggTasks.clear();
+        bedWarsProjectiles.clear();
+        bedWarsProjectileType.clear();
+        bedWarsTrapImmuneUntil.clear();
         bedWarsPlacedBlocks.clear();
         restoreTimedBedWarsBeds();
         bedWarsArmorTiers.clear();
@@ -3355,6 +3436,7 @@ public final class EventGameplayListener implements Listener {
             }
             Player intruder = session.participants().stream()
                     .filter(uuid -> !team.equals(session.teams().get(uuid)))
+                    .filter(uuid -> !isTrapImmune(uuid))
                     .map(Bukkit::getPlayer)
                     .filter(java.util.Objects::nonNull)
                     .filter(player -> player.getGameMode() != GameMode.SPECTATOR)
@@ -3734,6 +3816,8 @@ public final class EventGameplayListener implements Listener {
         Vector direction = player.getEyeLocation().getDirection().normalize();
         Location spawn = player.getEyeLocation().add(direction.clone().multiply(1.2D));
         Fireball fireball = player.getWorld().spawn(spawn, Fireball.class);
+        fireball.addScoreboardTag(BEDWARS_EXPLOSIVE_TAG);
+        bedWarsExplosives.add(fireball.getUniqueId());
         fireball.setShooter(player);
         fireball.setDirection(direction);
         fireball.setVelocity(direction.multiply(1.6D));
@@ -3802,13 +3886,8 @@ public final class EventGameplayListener implements Listener {
                 return;
             }
             Location loc = egg.getLocation().clone().subtract(0, 1, 0);
-            Material wool = teamWool(eventManager.teamFor(bedWarsProjectiles.get(egg.getUniqueId())));
-            Block block = loc.getBlock();
-            if ((block.getType().isAir() || block.getType() == Material.WATER || block.getType() == Material.LAVA)
-                    && !EventSessionHardeningListener.isBedWarsSpawnProtected(plugin, eventManager.activeMap(), block.getLocation())) {
-                block.setType(wool, false);
-                bedWarsPlacedBlocks.add(locationKey(block.getLocation()));
-            }
+            BlockData wool = teamWool(eventManager.teamFor(bedWarsProjectiles.get(egg.getUniqueId()))).createBlockData();
+            placeBedWarsUtilityBlock(loc.getBlock(), wool);
         }, 0L, 2L); // Place every 2 ticks
         bridgeEggTasks.put(egg.getUniqueId(), task);
     }
@@ -3837,16 +3916,11 @@ public final class EventGameplayListener implements Listener {
 
     private void placeBridgeEggBlocks(EventSession session, Player owner, Location location) {
         if (owner == null) return;
-        Material wool = teamWool(session == null ? "" : session.teams().getOrDefault(owner.getUniqueId(), ""));
+        BlockData wool = teamWool(session == null ? "" : session.teams().getOrDefault(owner.getUniqueId(), "")).createBlockData();
         Location loc = location.clone();
         // Place 5 blocks behind the impact in the direction the egg was traveling
         for (int i = 0; i < 5; i++) {
-            Block block = loc.getBlock();
-            if ((block.getType().isAir() || block.getType() == Material.WATER || block.getType() == Material.LAVA)
-                    && !EventSessionHardeningListener.isBedWarsSpawnProtected(plugin, eventManager.activeMap(), block.getLocation())) {
-                block.setType(wool, false);
-                bedWarsPlacedBlocks.add(locationKey(block.getLocation()));
-            }
+            placeBedWarsUtilityBlock(loc.getBlock(), wool);
             loc.add(0, -1, 0); // Move down one block
             if (loc.getBlockY() < loc.getWorld().getMinHeight()) break;
         }
@@ -4165,6 +4239,13 @@ public final class EventGameplayListener implements Listener {
             }
         }
         bedWarsSilverfish.clear();
+        for (UUID uuid : bedWarsExplosives) {
+            Entity entity = Bukkit.getEntity(uuid);
+            if (entity != null) {
+                entity.remove();
+            }
+        }
+        bedWarsExplosives.clear();
     }
 
     private void rewardKnockbackKill(Player killer) {

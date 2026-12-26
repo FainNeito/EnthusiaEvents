@@ -71,11 +71,10 @@ public final class ArenaResetService implements Listener {
             return;
         }
         lastFailure = "";
-        int synchronousLimit = Math.max(0, plugin.getConfig().getInt("reset.max-blocks-per-session", 50_000));
-        if (pendingRestore.size() <= synchronousLimit) {
+        int perTick = Math.max(100, plugin.getConfig().getInt("reset.max-blocks-per-tick", 2_000));
+        if (pendingRestore.size() <= perTick) {
             restoreBatch(pendingRestore.size());
         } else {
-            int perTick = Math.max(100, plugin.getConfig().getInt("reset.max-blocks-per-tick", 2_000));
             resetTask = plugin.getServer().getScheduler().runTaskTimer(plugin, () -> restoreBatch(perTick), 1L, 1L);
         }
     }

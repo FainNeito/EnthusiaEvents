@@ -17,6 +17,7 @@ import org.enthusia.events.util.MoneyFormat;
 import java.io.File;
 import java.io.IOException;
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -38,8 +39,11 @@ public final class ChatEventService implements Listener {
     private final File file;
     private final List<TriviaQuestion> triviaQuestions = new ArrayList<>();
     private BukkitTask task;
+    /** Several checks a minute, so a lagging server cannot step over a configured minute. */
+    private static final long CHECK_INTERVAL_SECONDS = 20L;
+
     private ChatPrompt activePrompt;
-    private int lastMinute = -1;
+    private LocalDateTime lastMinute;
 
     public ChatEventService(EnthusiaEventsPlugin plugin, Economy economy) {
         this.plugin = plugin;
@@ -96,7 +100,7 @@ public final class ChatEventService implements Listener {
 
     public void start() {
         stop();
-        task = Bukkit.getScheduler().runTaskTimer(plugin, this::tick, 20L, 20L * 60L);
+        task = Bukkit.getScheduler().runTaskTimer(plugin, this::tick, 20L, 20L * CHECK_INTERVAL_SECONDS);
     }
 
     public void stop() {
@@ -105,7 +109,7 @@ public final class ChatEventService implements Listener {
             task = null;
         }
         activePrompt = null;
-        lastMinute = -1;
+        lastMinute = null;
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
@@ -123,20 +127,21 @@ public final class ChatEventService implements Listener {
         if (!plugin.getConfig().getBoolean("chat-events.enabled", false)) {
             return;
         }
-        LocalDateTime now = LocalDateTime.now();
-        int minute = now.getMinute();
-        if (minute == lastMinute) {
-            return;
-        }
+        LocalDateTime minute = LocalDateTime.now().truncatedTo(ChronoUnit.MINUTES);
         List<Integer> minutes = plugin.getConfig().getIntegerList("schedule.chat-event-minutes");
         if (minutes.isEmpty()) {
             minutes = List.of(0, 15, 30, 45);
         }
-        if (!minutes.contains(minute)) {
+        if (!isDue(minute, lastMinute, minutes)) {
             return;
         }
         lastMinute = minute;
         startPrompt();
+    }
+
+    /** Compares the full time, not the minute of the hour, so a single configured minute fires every hour. */
+    static boolean isDue(LocalDateTime minute, LocalDateTime lastFired, List<Integer> configuredMinutes) {
+        return !minute.equals(lastFired) && configuredMinutes.contains(minute.getMinute());
     }
 
     private void startPrompt() {

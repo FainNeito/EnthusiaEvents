@@ -15,6 +15,26 @@ public final class ConfigUpdater {
     private ConfigUpdater() {
     }
 
+    private static final String LEGACY_DEFAULTS_MIGRATED = "internal.legacy-defaults-migrated";
+
+    /**
+     * Replaces two outdated shipped defaults once per install. The marker keeps
+     * later starts from overwriting an owner who chooses those values on purpose.
+     */
+    public static boolean migrateLegacyDefaults(ConfigurationSection config) {
+        if (config.getBoolean(LEGACY_DEFAULTS_MIGRATED, false)) {
+            return false;
+        }
+        if (config.getDouble("economy.manual-start-cost", 150.0D) == 1000.0D) {
+            config.set("economy.manual-start-cost", 150.0D);
+        }
+        if (config.getInt("schedule.vote-phase-seconds", 60) == 30) {
+            config.set("schedule.vote-phase-seconds", 60);
+        }
+        config.set(LEGACY_DEFAULTS_MIGRATED, true);
+        return true;
+    }
+
     public static void mergeDefaults(JavaPlugin plugin, String resourceName) {
         File file = new File(plugin.getDataFolder(), resourceName);
         if (!file.exists()) {

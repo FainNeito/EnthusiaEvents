@@ -3,9 +3,11 @@ package org.enthusia.events.chat;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.junit.jupiter.api.Test;
 
+import java.time.LocalDateTime;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ChatEventServiceTest {
@@ -77,5 +79,14 @@ class ChatEventServiceTest {
         List<ChatEventService.TriviaQuestion> questions = ChatEventService.parseTrivia(yaml);
         assertEquals(1, questions.size());
         assertTrue(questions.get(0).question().contains("Another"));
+    }
+
+    @Test
+    void aSingleConfiguredMinuteFiresEveryHourButOnlyOncePerMinute() {
+        LocalDateTime first = LocalDateTime.of(2026, 1, 1, 10, 15);
+        assertTrue(ChatEventService.isDue(first, null, List.of(15)));
+        assertFalse(ChatEventService.isDue(first, first, List.of(15)));
+        assertFalse(ChatEventService.isDue(first.plusMinutes(1), first, List.of(15)));
+        assertTrue(ChatEventService.isDue(first.plusHours(1), first, List.of(15)));
     }
 }
