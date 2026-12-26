@@ -108,12 +108,7 @@ public final class EnthusiaEventsPlugin extends JavaPlugin {
             saveConfig();
             getLogger().info("Migrated " + migratedLocations + " config location(s) to the map format.");
         }
-        if (getConfig().getDouble("economy.manual-start-cost", 150.0D) == 1000.0D) {
-            getConfig().set("economy.manual-start-cost", 150.0D);
-            saveConfig();
-        }
-        if (getConfig().getInt("schedule.vote-phase-seconds", 60) == 30) {
-            getConfig().set("schedule.vote-phase-seconds", 60);
+        if (ConfigUpdater.migrateLegacyDefaults(getConfig())) {
             saveConfig();
         }
         java.util.List<String> blockedCommands = new java.util.ArrayList<>(getConfig().getStringList("restrictions.blocked-commands"));
@@ -155,7 +150,7 @@ public final class EnthusiaEventsPlugin extends JavaPlugin {
         toolsCommands = new org.enthusia.events.infrastructure.EventToolsCommands(this, eventManager, eventTools, lootTableService, arenaResetService);
         Bukkit.getPluginManager().registerEvents(eventTools, this);
         Bukkit.getPluginManager().registerEvents(new org.enthusia.events.infrastructure.RunnerListener(this, eventManager), this);
-        outcomeService = new EventOutcomeService(this, eventManager, statsService, economy, eventConfigService);
+        outcomeService = new EventOutcomeService(this, eventManager, statsService);
         voteGui = new EventVoteGui(this, eventManager);
         eventManager.voteCloseHandler(voteGui::closeVoteViews);
         KitVoteListener kitVoteListener = new KitVoteListener(this, eventManager, kitService);
@@ -302,9 +297,6 @@ public final class EnthusiaEventsPlugin extends JavaPlugin {
         }
         if (eventManager != null) {
             eventManager.bindEconomy(resolved);
-        }
-        if (outcomeService != null) {
-            outcomeService.bindEconomy(resolved);
         }
         if (chatEventService != null) {
             chatEventService.bindEconomy(resolved);

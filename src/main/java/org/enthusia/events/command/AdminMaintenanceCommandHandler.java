@@ -68,8 +68,10 @@ final class AdminMaintenanceCommandHandler {
             return false;
         }
         Player target = Bukkit.getPlayerExact(args[1]);
-        if (target != null) {
-            eventManager.leave(target);
+        if (target == null) {
+            plugin.messages().send(sender, "player-not-found", Map.of("player", args[1]));
+        } else if (!eventManager.leave(target)) {
+            plugin.messages().send(sender, "event-remove-not-in-event", Map.of("player", target.getName()));
         }
         return true;
     }

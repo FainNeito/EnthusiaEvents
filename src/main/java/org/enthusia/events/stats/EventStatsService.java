@@ -1,14 +1,19 @@
 package org.enthusia.events.stats;
 
 import org.bukkit.configuration.ConfigurationSection;
+import org.bukkit.configuration.InvalidConfigurationException;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Player;
 import org.bukkit.scheduler.BukkitTask;
 import org.enthusia.events.EnthusiaEventsPlugin;
 import org.enthusia.events.event.EventType;
+import org.enthusia.events.infrastructure.AtomicFiles;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
@@ -23,6 +28,7 @@ public final class EventStatsService {
     private final File file;
     private final Map<UUID, PlayerEventStats> stats = new HashMap<>();
     private BukkitTask pendingSave;
+    private boolean writeBlocked;
 
     public EventStatsService(EnthusiaEventsPlugin plugin) {
         this.plugin = plugin;
@@ -78,6 +84,9 @@ public final class EventStatsService {
     }
 
     private void writeFile() {
+        if (writeBlocked) {
+            return;
+        }
         YamlConfiguration yaml = new YamlConfiguration();
         for (Map.Entry<UUID, PlayerEventStats> entry : stats.entrySet()) {
             String base = "players." + entry.getKey();
@@ -94,7 +103,7 @@ public final class EventStatsService {
             }
         }
         try {
-            yaml.save(file);
+            AtomicFiles.replace(file.toPath(), yaml.saveToString().getBytes(StandardCharsets.UTF_8));
         } catch (IOException e) {
             plugin.getLogger().warning("Failed to save stats.yml: " + e.getMessage());
         }
@@ -104,17 +113,49 @@ public final class EventStatsService {
         if (!file.exists()) {
             return;
         }
-        YamlConfiguration yaml = YamlConfiguration.loadConfiguration(file);
-        ConfigurationSection players = yaml.getConfigurationSection("players");
-        if (players == null) {
+        YamlConfiguration yaml = new YamlConfiguration();
+        try {
+            yaml.load(file);
+        } catch (IOException | InvalidConfigurationException failure) {
+            plugin.getLogger().warning("stats.yml is unreadable: " + failure.getMessage());
+            preserveUnreadableFile();
             return;
         }
+        ConfigurationSection players = yaml.getConfigurationSection("players");
+        if (players != null && !loadPlayers(players)) {
+            preserveUnreadableFile();
+        }
+    }
+
+    /** Saving rewrites the whole file, so keep a copy of anything that could not be read. */
+    private void preserveUnreadableFile() {
+        Path backup = file.toPath().resolveSibling(file.getName() + ".bad-" + System.currentTimeMillis());
+        try {
+            Files.copy(file.toPath(), backup);
+            plugin.getLogger().warning("Kept the original stats.yml as " + backup.getFileName() + ".");
+            writeFile();
+        } catch (IOException failure) {
+            writeBlocked = true;
+            plugin.getLogger().severe("Could not back up stats.yml, so stats will not be saved until it is repaired: "
+                    + failure.getMessage());
+        }
+    }
+
+    private boolean loadPlayers(ConfigurationSection players) {
+        boolean complete = true;
         for (String key : players.getKeys(false)) {
             ConfigurationSection section = players.getConfigurationSection(key);
             if (section == null) {
                 continue;
             }
-            UUID uuid = UUID.fromString(key);
+            UUID uuid;
+            try {
+                uuid = UUID.fromString(key);
+            } catch (IllegalArgumentException invalid) {
+                plugin.getLogger().warning("Skipped stats.yml entry with an invalid player id: " + key);
+                complete = false;
+                continue;
+            }
             PlayerEventStats value = new PlayerEventStats();
             value.loadTotals(
                     section.getInt("events-played"),
@@ -130,7 +171,14 @@ public final class EventStatsService {
                 continue;
             }
             for (String eventKey : perEvent.getKeys(false)) {
-                EventType type = EventType.parse(eventKey);
+                EventType type;
+                try {
+                    type = EventType.parse(eventKey);
+                } catch (IllegalArgumentException unknown) {
+                    plugin.getLogger().warning("Skipped unknown event type in stats.yml: " + eventKey);
+                    complete = false;
+                    continue;
+                }
                 ConfigurationSection eventSection = perEvent.getConfigurationSection(eventKey);
                 if (eventSection == null) {
                     continue;
@@ -143,6 +191,7 @@ public final class EventStatsService {
                 );
             }
         }
+        return complete;
     }
 
     private void saveIfConfigured() {

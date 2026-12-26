@@ -78,4 +78,17 @@ class PlayerRecoveryTest {
   var archive=new PlayerSnapshotArchive(root.resolve("recovery/players"));archive.capture(player.getUniqueId(),id,1,payload.saveToString());archive.resolve(player.getUniqueId(),id);
   assertThrows(IOException.class,()->service.previewHistorical(actor,player,id,"transfers reconciled",false));verify(inventory,never()).setContents(any());
  }
+ @Test void unreadableEntryBlocksOnlyItsOwnerAndSurvivesSaves() throws Exception {
+  UUID broken=UUID.randomUUID();Path file=root.resolve("snapshots.yml");
+  Files.writeString(file,"players:\n  "+broken+":\n    captured-at: 5\n    location: gone,1,2,3,0,0\n    food-level: 7\n");
+  var service=new PlayerSnapshotService(plugin);assertTrue(service.capture(player));
+  var saved=YamlConfiguration.loadConfiguration(file.toFile());
+  assertEquals("gone,1,2,3,0,0",saved.getString("players."+broken+".location"));assertEquals(7,saved.getInt("players."+broken+".food-level"));
+  Player owner=mock(Player.class);when(owner.getUniqueId()).thenReturn(broken);assertFalse(service.capture(owner));
+  assertFalse(new PlayerSnapshotService(plugin).capture(owner));
+ }
+ @Test void restoringClearsInvulnerabilityLeftByACrash() {
+  var service=spy(new PlayerSnapshotService(plugin));doNothing().when(service).restoreMaxHealth(any(),anyDouble());assertTrue(service.capture(player));
+  assertTrue(service.restoreSynchronously(player,false));verify(player).setInvulnerable(false);
+ }
 }

@@ -67,6 +67,8 @@ public final class PlayerSnapshotService {
     private final PlayerSnapshotArchive archive;
     private final Map<UUID, UUID> archiveIds = new ConcurrentHashMap<>();
     private boolean unreadableStorage;
+    /** Raw entries that could not be read, by YAML key. They are written back untouched and block only their owner. */
+    private final Map<String, Object> unreadableEntries = new ConcurrentHashMap<>();
     private final org.enthusia.events.infrastructure.RecoveryLeaseStore leases;
     private final Map<UUID, HistoricalConfirmation> confirmations = new ConcurrentHashMap<>();
 
@@ -80,7 +82,7 @@ public final class PlayerSnapshotService {
 
     public boolean capture(Player player) {
         purgeExpiredRestored();
-        if (unreadableStorage || recoveryBlocked(player.getUniqueId())) return false;
+        if (storageBlocked(player.getUniqueId()) || recoveryBlocked(player.getUniqueId())) return false;
         if (hasUnrestoredSnapshot(player.getUniqueId())) {
             plugin.getLogger().warning("Refusing to overwrite unrestored event snapshot for " + player.getName()
                     + ". Restore or discard the existing snapshot first.");
@@ -116,6 +118,10 @@ public final class PlayerSnapshotService {
         restoreEntry(restored, uuid, previousRestored);
         restoreEntry(archiveIds, uuid, previousId);
         return false;
+    }
+
+    private boolean storageBlocked(UUID uuid) {
+        return unreadableStorage || unreadableEntries.containsKey(uuid.toString());
     }
 
     private static <T> void restoreEntry(Map<UUID, T> map, UUID uuid, T value) {
@@ -212,7 +218,7 @@ public final class PlayerSnapshotService {
         checkHistoricalRecoveryState(player, reconcile);
     }
     private void checkHistoricalRecoveryState(Player player, boolean reconcile) {
-        if (!reconcile && (unreadableStorage || hasUnrestoredSnapshot(player.getUniqueId())))
+        if (!reconcile && (storageBlocked(player.getUniqueId()) || hasUnrestoredSnapshot(player.getUniqueId())))
             throw new IllegalArgumentException("Pending/uncertain restoration blocks historical recovery.");
         if (reconcile && !recoveryBlocked(player.getUniqueId())) throw new IllegalArgumentException("No uncertain recovery to reconcile.");
     }
@@ -470,6 +476,9 @@ public final class PlayerSnapshotService {
         player.setFlying(snapshot.flying());
         player.setWalkSpeed(snapshot.walkSpeed());
         player.setFlySpeed(snapshot.flySpeed());
+        // Paper saves this flag with the player, so a crash while they were a
+        // carried Capture Players prisoner would leave them unkillable.
+        player.setInvulnerable(false);
         player.getActivePotionEffects().forEach(effect -> player.removePotionEffect(effect.getType()));
         snapshot.potionEffects().forEach(player::addPotionEffect);
         restoreMaxHealth(player, snapshot.maxHealth());
@@ -522,6 +531,7 @@ public final class PlayerSnapshotService {
                 PlayerSnapshot snapshot = entry.getValue();
                 writeSnapshot(config, uuid, snapshot);
             }
+            unreadableEntries.forEach((key, raw) -> config.set(PLAYER_PREFIX + key, raw));
             AtomicFiles.replace(file.toPath(), config.saveToString().getBytes(StandardCharsets.UTF_8));
             return true;
         } catch (IOException | RuntimeException ex) {
@@ -580,7 +590,7 @@ public final class PlayerSnapshotService {
                 String path = PLAYER_PREFIX + key;
                 long timestamp = config.getLong(path + CAPTURED_AT_KEY, 0L);
                 boolean entryRestored = config.getBoolean(path + ".restored", false);
-                if (timestamp <= INVALID_CAPTURE_TIME) { unreadableStorage = true; continue; }
+                if (timestamp <= INVALID_CAPTURE_TIME) { retainUnreadable(config, key, null); continue; }
                 if (entryRestored && now - timestamp > SNAPSHOT_TTL_MILLIS) {
                     changed = true;
                     continue;
@@ -590,8 +600,7 @@ public final class PlayerSnapshotService {
                 }
                 Location location = LocationCodec.decode(config.getString(path + ".location", ""));
                 if (location == null) {
-                    unreadableStorage = true;
-                    changed = true;
+                    retainUnreadable(config, key, null);
                     continue;
                 }
                 int totalExperience = config.getInt(path + TOTAL_EXPERIENCE_KEY, 0);
@@ -622,14 +631,18 @@ public final class PlayerSnapshotService {
                 String id = config.getString(path + CAPTURE_ID_KEY);
                 if (id != null) archiveIds.put(uuid, UUID.fromString(id));
             } catch (RuntimeException ex) {
-                unreadableStorage = true;
-                changed = true;
-                plugin.getLogger().log(Level.WARNING, "Skipped corrupt event snapshot entry: " + key, ex);
+                retainUnreadable(config, key, ex);
             }
         }
         if (changed) {
             save();
         }
+    }
+
+    private void retainUnreadable(YamlConfiguration config, String key, RuntimeException cause) {
+        unreadableEntries.put(key.toLowerCase(java.util.Locale.ROOT), config.get(PLAYER_PREFIX + key));
+        plugin.getLogger().log(Level.SEVERE, "Event snapshot for " + key + " is unreadable. It is kept in snapshots.yml,"
+                + " and that player cannot join events until staff repair or remove it.", cause);
     }
 
     private ExperienceDisplay loadExperienceDisplay(YamlConfiguration config, String path, int totalExperience) {

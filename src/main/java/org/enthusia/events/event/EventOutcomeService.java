@@ -1,13 +1,9 @@
 package org.enthusia.events.event;
 
-import net.milkbowl.vault.economy.Economy;
 import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
-import org.bukkit.OfflinePlayer;
-import org.bukkit.entity.Player;
 import org.bukkit.scheduler.BukkitTask;
 import org.enthusia.events.EnthusiaEventsPlugin;
-import org.enthusia.events.config.EventConfigService;
 import org.enthusia.events.stats.EventStatsService;
 import org.enthusia.events.stats.PlayerEventStats;
 
@@ -57,15 +53,6 @@ public final class EventOutcomeService {
     private final EnthusiaEventsPlugin plugin;
     private final EventManager eventManager;
     private final EventStatsService statsService;
-    private volatile Economy economy;
-
-    /** Late binding for a Vault provider that registered after construction. */
-    public void bindEconomy(Economy economy) {
-        if (economy != null) {
-            this.economy = economy;
-        }
-    }
-    private final EventConfigService eventConfigService;
     private final Set<UUID> prestartRoster = new LinkedHashSet<>();
     private final Set<UUID> activeRoster = new LinkedHashSet<>();
     private final Map<UUID, OutcomeBaseline> baselines = new HashMap<>();
@@ -75,20 +62,12 @@ public final class EventOutcomeService {
     private BukkitTask task;
     private boolean activeRosterFrozen;
     private boolean outcomeReconciled;
-    private EventType completedType;
-    private List<UUID> completedRankings = List.of();
-    private double pendingReward;
-    private double firstWinnerBalanceBeforeReward;
-    private boolean firstWinnerBalanceCaptured;
 
     public EventOutcomeService(EnthusiaEventsPlugin plugin, EventManager eventManager,
-                               EventStatsService statsService, Economy economy,
-                               EventConfigService eventConfigService) {
+                               EventStatsService statsService) {
         this.plugin = plugin;
         this.eventManager = eventManager;
         this.statsService = statsService;
-        this.economy = economy;
-        this.eventConfigService = eventConfigService;
     }
 
     public void start() {
@@ -109,9 +88,6 @@ public final class EventOutcomeService {
     private void tick() {
         EventSession session = eventManager.session();
         if (session != trackedSession) {
-            if (trackedSession != null) {
-                payMissingTeamRewardsAfterNormalFinish();
-            }
             trackedSession = session;
             lastPhase = null;
             clearSessionTracking();
@@ -169,8 +145,8 @@ public final class EventOutcomeService {
 
     private void reconcileOutcome(EventSession session) {
         outcomeReconciled = true;
-        completedType = session.definition().type();
-        completedRankings = List.copyOf(session.finalRankings());
+        EventType completedType = session.definition().type();
+        List<UUID> completedRankings = List.copyOf(session.finalRankings());
         if (completedRankings.isEmpty()) {
             return;
         }
@@ -207,8 +183,6 @@ public final class EventOutcomeService {
                 Bukkit.broadcastMessage(message);
             }
         }
-
-        prepareMissingTeamRewardCheck(completedType, completedRankings);
     }
 
     private Set<UUID> intendedWinners(EventType type, List<UUID> rankings) {
@@ -219,51 +193,6 @@ public final class EventOutcomeService {
             return new LinkedHashSet<>(rankings);
         }
         return Set.of(rankings.getFirst());
-    }
-
-    private void prepareMissingTeamRewardCheck(EventType type, List<UUID> rankings) {
-        if (economy == null || !TEAM_RESULT_ANNOUNCEMENT_FIX_TYPES.contains(type) || rankings.size() <= 1) {
-            return;
-        }
-        pendingReward = eventConfigService.winnerReward(type,
-                plugin.getConfig().getDouble("economy.winner-reward", 100.0D));
-        if (pendingReward <= 0.0D) {
-            return;
-        }
-        OfflinePlayer firstWinner = Bukkit.getOfflinePlayer(rankings.getFirst());
-        firstWinnerBalanceBeforeReward = economy.getBalance(firstWinner);
-        firstWinnerBalanceCaptured = true;
-    }
-
-    private void payMissingTeamRewardsAfterNormalFinish() {
-        if (!outcomeReconciled || economy == null || !firstWinnerBalanceCaptured
-                || pendingReward <= 0.0D || completedRankings.size() <= 1
-                || !TEAM_RESULT_ANNOUNCEMENT_FIX_TYPES.contains(completedType)) {
-            return;
-        }
-
-        OfflinePlayer firstWinner = Bukkit.getOfflinePlayer(completedRankings.getFirst());
-        double firstWinnerBalanceAfter = economy.getBalance(firstWinner);
-        if (firstWinnerBalanceAfter + 0.000_001D < firstWinnerBalanceBeforeReward + pendingReward) {
-            plugin.getLogger().warning("Skipped supplemental team winner payouts for " + completedType
-                    + " because the normal first-winner payout was not observed.");
-            return;
-        }
-
-        for (int index = 1; index < completedRankings.size(); index++) {
-            OfflinePlayer winner = Bukkit.getOfflinePlayer(completedRankings.get(index));
-            boolean paid = org.enthusia.events.util.EconomyDeposits.deposit(economy, winner, pendingReward);
-            if (!paid) {
-                plugin.getLogger().warning("Event reward of "
-                        + org.enthusia.events.util.MoneyFormat.format(pendingReward)
-                        + " for " + winner.getName() + " could not be deposited.");
-            }
-            Player online = winner.getPlayer();
-            if (online != null && paid) {
-                plugin.messages().send(online, "event-winner-paid",
-                        Map.of("amount", org.enthusia.events.util.MoneyFormat.format(pendingReward)));
-            }
-        }
     }
 
     private String playerNames(List<UUID> players) {
@@ -279,11 +208,6 @@ public final class EventOutcomeService {
         baselines.clear();
         activeRosterFrozen = false;
         outcomeReconciled = false;
-        completedType = null;
-        completedRankings = List.of();
-        pendingReward = 0.0D;
-        firstWinnerBalanceBeforeReward = 0.0D;
-        firstWinnerBalanceCaptured = false;
     }
 
     private record OutcomeBaseline(int totalWins, int totalLosses, int winStreak, int bestStreak,

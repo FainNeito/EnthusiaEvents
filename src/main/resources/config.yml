@@ -125,9 +125,9 @@ restrictions:
   allow-admin-bypass: true
 
 reset:
-  # Arena reset safety valve: a session never tracks more changed blocks
-  # than this. Raising it costs memory and reset time after big events.
-  max-blocks-per-session: 50000
+  # Changed blocks put back per server tick after an event (minimum 100).
+  # Larger resets are spread over several ticks so they do not freeze the server.
+  max-blocks-per-tick: 2000
   # Also track block changes caused by physics (flowing water, falling sand).
   track-physics: false
 
@@ -275,6 +275,8 @@ horse-race:
   respawn-height-offset: 2.5
 
 brackets:
+  # Each match gets the event's full active-phase-seconds. If nobody wins in
+  # time, both sides are out and the bracket plays on.
   # Pause between bracket matches (Fight/Sumo tournaments).
   match-delay-seconds: 3
 
